@@ -520,9 +520,9 @@ async def monthly_sales_report(year: int, month: int, current_admin: AdminRespon
     try:
         start_date = datetime(year, month, 1)
         if month == 12:
-            end_date = datetime(year + 1, 1, 1) - timezone.utc.localize(datetime.min).utcoffset()
+            end_date = datetime(year + 1, 1, 1)
         else:
-            end_date = datetime(year, month + 1, 1) - timezone.utc.localize(datetime.min).utcoffset()
+            end_date = datetime(year, month + 1, 1)
         
         bills = await db.bills.find({
             "date_time": {"$gte": start_date, "$lt": end_date}
