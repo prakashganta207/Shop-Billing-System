@@ -288,7 +288,7 @@ async def get_me(current_admin: AdminResponse = Depends(get_current_admin)):
     return current_admin
 
 # Product endpoints
-@api_router.post("/products", response_model=Product)
+@api_router.post("/products", response_model=Product, status_code=201)
 async def create_product(product: ProductCreate, current_admin: AdminResponse = Depends(get_current_admin)):
     # Check if product already exists
     existing = await db.products.find_one({"name": product.name})
