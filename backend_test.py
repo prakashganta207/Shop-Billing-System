@@ -561,6 +561,8 @@ class UMATextilesTester:
                 return False
             
             # Test all endpoints
+            self.test_user_management()
+            self.test_role_based_access_control()
             self.test_product_management()
             self.test_bill_management()
             self.test_reports()
