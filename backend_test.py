@@ -58,7 +58,7 @@ class UMATextilesTester:
         """Test admin authentication"""
         print("\n🔐 Testing Admin Authentication...")
         
-        # Test valid login
+        # Test valid admin login
         success, response = self.make_request(
             'POST', 
             'auth/login', 
@@ -67,21 +67,27 @@ class UMATextilesTester:
         
         if success and response:
             data = response.json()
-            if 'access_token' in data:
-                self.token = data['access_token']
-                self.log_test("Admin Login", True, f"Token received")
+            if 'access_token' in data and 'user' in data:
+                self.admin_token = data['access_token']
+                self.current_token = self.admin_token
+                user_data = data['user']
+                
+                # Verify admin role
+                is_admin = user_data.get('role') == 'admin'
+                self.log_test("Admin Login", True, f"Role: {user_data.get('role')}")
+                self.log_test("Admin Role Verification", is_admin, f"User role: {user_data.get('role')}")
                 
                 # Test /auth/me endpoint
                 success, response = self.make_request('GET', 'auth/me')
                 if success and response:
                     admin_data = response.json()
-                    self.log_test("Get Current Admin", True, f"Admin: {admin_data.get('username')}")
+                    self.log_test("Get Current User Info", True, f"User: {admin_data.get('username')}, Role: {admin_data.get('role')}")
                 else:
-                    self.log_test("Get Current Admin", False, "Failed to get admin info")
+                    self.log_test("Get Current User Info", False, "Failed to get user info")
                 
                 return True
             else:
-                self.log_test("Admin Login", False, "No access token in response")
+                self.log_test("Admin Login", False, "No access token or user data in response")
         else:
             self.log_test("Admin Login", False, f"Status: {response.status_code if response else 'No response'}")
         
