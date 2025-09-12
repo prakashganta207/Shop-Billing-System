@@ -460,9 +460,12 @@ class UMATextilesTester:
         """Test sales reports"""
         print("\n📊 Testing Sales Reports...")
         
-        if not self.token:
+        if not self.admin_token:
             self.log_test("Reports Tests", False, "No authentication token")
             return False
+        
+        # Ensure we're using admin token
+        self.current_token = self.admin_token
 
         # Test daily report
         today = datetime.now().strftime("%Y-%m-%d")
