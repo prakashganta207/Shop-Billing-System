@@ -8,11 +8,14 @@ class UMATextilesTester:
     def __init__(self, base_url="https://uma-inventory.preview.emergentagent.com"):
         self.base_url = base_url
         self.api_url = f"{base_url}/api"
-        self.token = None
+        self.admin_token = None
+        self.employee_token = None
+        self.current_token = None
         self.tests_run = 0
         self.tests_passed = 0
         self.created_products = []
         self.created_bills = []
+        self.created_users = []
 
     def log_test(self, name, success, details=""):
         """Log test results"""
