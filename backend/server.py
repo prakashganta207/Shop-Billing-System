@@ -330,7 +330,7 @@ async def delete_product(product_id: str, current_admin: AdminResponse = Depends
     return {"message": "Product deleted successfully"}
 
 # Bill endpoints
-@api_router.post("/bills", response_model=Bill)
+@api_router.post("/bills", response_model=Bill, status_code=201)
 async def create_bill(bill_data: BillCreate, current_admin: AdminResponse = Depends(get_current_admin)):
     # Validate stock availability
     for item in bill_data.items:
