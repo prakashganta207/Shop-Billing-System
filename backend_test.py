@@ -344,7 +344,7 @@ class UMATextilesTester:
         """Test bill CRUD operations and stock updates"""
         print("\n🧾 Testing Bill Management...")
         
-        if not self.token or not self.created_products:
+        if not self.admin_token or not self.created_products:
             self.log_test("Bill Tests", False, "No authentication token or products")
             return False
 
