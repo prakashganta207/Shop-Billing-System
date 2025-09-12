@@ -21,6 +21,7 @@ from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
 import io
 import tempfile
+from enum import Enum
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
@@ -53,11 +54,50 @@ api_router = APIRouter(prefix="/api")
 # Security
 security = HTTPBearer()
 
+# User Roles
+class UserRole(str, Enum):
+    ADMIN = "admin"
+    EMPLOYEE = "employee"
+
 # Models
+class User(BaseModel):
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    username: str
+    password_hash: str
+    role: UserRole
+    full_name: Optional[str] = None
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    created_by: Optional[str] = None  # ID of the user who created this account
+
+class UserLogin(BaseModel):
+    username: str
+    password: str
+
+class UserResponse(BaseModel):
+    id: str
+    username: str
+    role: UserRole
+    full_name: Optional[str] = None
+    created_at: datetime
+    created_by: Optional[str] = None
+
+class UserCreate(BaseModel):
+    username: str
+    password: str
+    role: UserRole
+    full_name: Optional[str] = None
+
+class UserUpdate(BaseModel):
+    username: Optional[str] = None
+    password: Optional[str] = None
+    full_name: Optional[str] = None
+
+# Legacy Admin models for backward compatibility
 class Admin(BaseModel):
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     username: str
     password_hash: str
+    role: UserRole = UserRole.ADMIN
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 class AdminLogin(BaseModel):
@@ -67,6 +107,7 @@ class AdminLogin(BaseModel):
 class AdminResponse(BaseModel):
     id: str
     username: str
+    role: UserRole = UserRole.ADMIN
     created_at: datetime
 
 class Product(BaseModel):
@@ -104,6 +145,7 @@ class Bill(BaseModel):
     discount_type: str  # "percentage" or "amount"
     discount_value: float
     net_total: float
+    created_by: str  # User ID who created the bill
     date_time: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 class BillCreate(BaseModel):
@@ -132,18 +174,48 @@ def create_access_token(data: dict):
     encoded_jwt = jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
     return encoded_jwt
 
-async def get_current_admin(credentials: HTTPAuthorizationCredentials = Depends(security)):
+async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(security)):
     try:
         payload = jwt.decode(credentials.credentials, SECRET_KEY, algorithms=[ALGORITHM])
         username: str = payload.get("sub")
         if username is None:
             raise HTTPException(status_code=401, detail="Invalid authentication credentials")
+        
+        # Check in users collection first (new system)
+        user = await db.users.find_one({"username": username})
+        if user:
+            return UserResponse(**user)
+        
+        # Check in admins collection for backward compatibility
         admin = await db.admins.find_one({"username": username})
-        if admin is None:
-            raise HTTPException(status_code=401, detail="Admin not found")
-        return AdminResponse(**admin)
+        if admin:
+            # Convert admin to user format
+            admin["role"] = UserRole.ADMIN
+            return UserResponse(**admin)
+        
+        raise HTTPException(status_code=401, detail="User not found")
     except JWTError:
         raise HTTPException(status_code=401, detail="Invalid authentication credentials")
+
+# Legacy function for backward compatibility
+async def get_current_admin(credentials: HTTPAuthorizationCredentials = Depends(security)):
+    user = await get_current_user(credentials)
+    return AdminResponse(
+        id=user.id,
+        username=user.username,
+        role=user.role,
+        created_at=user.created_at
+    )
+
+def require_admin(current_user: UserResponse = Depends(get_current_user)):
+    if current_user.role != UserRole.ADMIN:
+        raise HTTPException(status_code=403, detail="Admin access required")
+    return current_user
+
+def require_admin_or_employee(current_user: UserResponse = Depends(get_current_user)):
+    if current_user.role not in [UserRole.ADMIN, UserRole.EMPLOYEE]:
+        raise HTTPException(status_code=403, detail="Access denied")
+    return current_user
 
 async def generate_bill_number():
     now = datetime.now()
@@ -262,34 +334,134 @@ def generate_pdf_bill(bill_data: dict) -> bytes:
     buffer.seek(0)
     return buffer.getvalue()
 
-# Initialize admin user
+# Initialize admin user and migrate existing admin
 async def init_admin():
-    admin_exists = await db.admins.find_one({"username": "admin"})
-    if not admin_exists:
-        admin = Admin(
-            username="admin",
-            password_hash=hash_password("admin123")
-        )
-        await db.admins.insert_one(admin.dict())
-        print("Default admin created: username=admin, password=admin123")
+    # Check if we have any users in the new users collection
+    users_count = await db.users.count_documents({})
+    
+    if users_count == 0:
+        # Check if we have legacy admin in admins collection
+        legacy_admin = await db.admins.find_one({"username": "admin"})
+        if legacy_admin:
+            # Migrate legacy admin to new users collection
+            user = User(
+                id=legacy_admin["id"],
+                username=legacy_admin["username"],
+                password_hash=legacy_admin["password_hash"],
+                role=UserRole.ADMIN,
+                created_at=legacy_admin["created_at"]
+            )
+            await db.users.insert_one(user.dict())
+            print("Migrated legacy admin to new user system")
+        else:
+            # Create default admin user
+            admin_user = User(
+                username="admin",
+                password_hash=hash_password("admin123"),
+                role=UserRole.ADMIN,
+                full_name="System Administrator"
+            )
+            await db.users.insert_one(admin_user.dict())
+            print("Default admin created: username=admin, password=admin123")
 
 # Authentication endpoints
 @api_router.post("/auth/login")
-async def login(admin_data: AdminLogin):
-    admin = await db.admins.find_one({"username": admin_data.username})
-    if not admin or not verify_password(admin_data.password, admin["password_hash"]):
-        raise HTTPException(status_code=401, detail="Invalid credentials")
+async def login(user_data: UserLogin):
+    # Check in users collection first
+    user = await db.users.find_one({"username": user_data.username})
+    if user and verify_password(user_data.password, user["password_hash"]):
+        access_token = create_access_token(data={"sub": user["username"]})
+        return {"access_token": access_token, "token_type": "bearer", "user": UserResponse(**user)}
     
-    access_token = create_access_token(data={"sub": admin["username"]})
-    return {"access_token": access_token, "token_type": "bearer", "admin": AdminResponse(**admin)}
+    # Check in legacy admins collection for backward compatibility
+    admin = await db.admins.find_one({"username": user_data.username})
+    if admin and verify_password(user_data.password, admin["password_hash"]):
+        access_token = create_access_token(data={"sub": admin["username"]})
+        admin["role"] = UserRole.ADMIN
+        return {"access_token": access_token, "token_type": "bearer", "user": UserResponse(**admin)}
+    
+    raise HTTPException(status_code=401, detail="Invalid credentials")
 
-@api_router.get("/auth/me", response_model=AdminResponse)
-async def get_me(current_admin: AdminResponse = Depends(get_current_admin)):
-    return current_admin
+@api_router.get("/auth/me", response_model=UserResponse)
+async def get_me(current_user: UserResponse = Depends(get_current_user)):
+    return current_user
 
-# Product endpoints
+# Legacy auth endpoints for backward compatibility
+@api_router.post("/auth/admin-login")
+async def admin_login(admin_data: AdminLogin):
+    return await login(UserLogin(username=admin_data.username, password=admin_data.password))
+
+# User Management endpoints (Admin only)
+@api_router.post("/users", response_model=UserResponse, status_code=201)
+async def create_user(user_data: UserCreate, current_user: UserResponse = Depends(require_admin)):
+    # Check if username already exists
+    existing_user = await db.users.find_one({"username": user_data.username})
+    if existing_user:
+        raise HTTPException(status_code=400, detail="Username already exists")
+    
+    # Only allow admin to create employee accounts
+    if user_data.role == UserRole.ADMIN and current_user.role != UserRole.ADMIN:
+        raise HTTPException(status_code=403, detail="Only admins can create admin accounts")
+    
+    new_user = User(
+        username=user_data.username,
+        password_hash=hash_password(user_data.password),
+        role=user_data.role,
+        full_name=user_data.full_name,
+        created_by=current_user.id
+    )
+    
+    await db.users.insert_one(new_user.dict())
+    return UserResponse(**new_user.dict())
+
+@api_router.get("/users", response_model=List[UserResponse])
+async def get_users(current_user: UserResponse = Depends(require_admin)):
+    users = await db.users.find().to_list(1000)
+    return [UserResponse(**user) for user in users]
+
+@api_router.get("/users/{user_id}", response_model=UserResponse)
+async def get_user(user_id: str, current_user: UserResponse = Depends(require_admin)):
+    user = await db.users.find_one({"id": user_id})
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    return UserResponse(**user)
+
+@api_router.put("/users/{user_id}", response_model=UserResponse)
+async def update_user(user_id: str, user_update: UserUpdate, current_user: UserResponse = Depends(require_admin)):
+    existing_user = await db.users.find_one({"id": user_id})
+    if not existing_user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    update_data = {k: v for k, v in user_update.dict().items() if v is not None}
+    
+    # Hash password if provided
+    if "password" in update_data:
+        update_data["password_hash"] = hash_password(update_data["password"])
+        del update_data["password"]
+    
+    # Check if username is being changed and if it already exists
+    if "username" in update_data:
+        existing_username = await db.users.find_one({"username": update_data["username"], "id": {"$ne": user_id}})
+        if existing_username:
+            raise HTTPException(status_code=400, detail="Username already exists")
+    
+    await db.users.update_one({"id": user_id}, {"$set": update_data})
+    updated_user = await db.users.find_one({"id": user_id})
+    return UserResponse(**updated_user)
+
+@api_router.delete("/users/{user_id}")
+async def delete_user(user_id: str, current_user: UserResponse = Depends(require_admin)):
+    if user_id == current_user.id:
+        raise HTTPException(status_code=400, detail="Cannot delete your own account")
+    
+    result = await db.users.delete_one({"id": user_id})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="User not found")
+    return {"message": "User deleted successfully"}
+
+# Product endpoints (Admin only for create/update/delete, Employee can view)
 @api_router.post("/products", response_model=Product, status_code=201)
-async def create_product(product: ProductCreate, current_admin: AdminResponse = Depends(get_current_admin)):
+async def create_product(product: ProductCreate, current_user: UserResponse = Depends(require_admin)):
     # Check if product already exists
     existing = await db.products.find_one({"name": product.name})
     if existing:
@@ -300,17 +472,17 @@ async def create_product(product: ProductCreate, current_admin: AdminResponse = 
     return product_obj
 
 @api_router.get("/products", response_model=List[Product])
-async def get_products(current_admin: AdminResponse = Depends(get_current_admin)):
+async def get_products(current_user: UserResponse = Depends(require_admin_or_employee)):
     products = await db.products.find().to_list(1000)
     return [Product(**product) for product in products]
 
 @api_router.get("/products/low-stock")
-async def get_low_stock_products(current_admin: AdminResponse = Depends(get_current_admin)):
+async def get_low_stock_products(current_user: UserResponse = Depends(require_admin_or_employee)):
     products = await db.products.find({"quantity": {"$lt": 10}}).to_list(1000)
     return [Product(**product) for product in products]
 
 @api_router.put("/products/{product_id}", response_model=Product)
-async def update_product(product_id: str, product_update: ProductUpdate, current_admin: AdminResponse = Depends(get_current_admin)):
+async def update_product(product_id: str, product_update: ProductUpdate, current_user: UserResponse = Depends(require_admin)):
     existing = await db.products.find_one({"id": product_id})
     if not existing:
         raise HTTPException(status_code=404, detail="Product not found")
@@ -323,15 +495,15 @@ async def update_product(product_id: str, product_update: ProductUpdate, current
     return Product(**updated_product)
 
 @api_router.delete("/products/{product_id}")
-async def delete_product(product_id: str, current_admin: AdminResponse = Depends(get_current_admin)):
+async def delete_product(product_id: str, current_user: UserResponse = Depends(require_admin)):
     result = await db.products.delete_one({"id": product_id})
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Product not found")
     return {"message": "Product deleted successfully"}
 
-# Bill endpoints
+# Bill endpoints (Both Admin and Employee can create/view bills)
 @api_router.post("/bills", response_model=Bill, status_code=201)
-async def create_bill(bill_data: BillCreate, current_admin: AdminResponse = Depends(get_current_admin)):
+async def create_bill(bill_data: BillCreate, current_user: UserResponse = Depends(require_admin_or_employee)):
     # Validate stock availability
     for item in bill_data.items:
         product = await db.products.find_one({"id": item.product_id})
@@ -361,7 +533,8 @@ async def create_bill(bill_data: BillCreate, current_admin: AdminResponse = Depe
         subtotal=subtotal,
         discount_type=bill_data.discount_type,
         discount_value=bill_data.discount_value,
-        net_total=net_total
+        net_total=net_total,
+        created_by=current_user.id
     )
     
     # Update stock
@@ -375,12 +548,12 @@ async def create_bill(bill_data: BillCreate, current_admin: AdminResponse = Depe
     return bill
 
 @api_router.get("/bills", response_model=List[Bill])
-async def get_bills(current_admin: AdminResponse = Depends(get_current_admin)):
+async def get_bills(current_user: UserResponse = Depends(require_admin_or_employee)):
     bills = await db.bills.find().sort("date_time", -1).to_list(1000)
     return [Bill(**bill) for bill in bills]
 
 @api_router.get("/bills/search")
-async def search_bills(query: str, current_admin: AdminResponse = Depends(get_current_admin)):
+async def search_bills(query: str, current_user: UserResponse = Depends(require_admin_or_employee)):
     bills = await db.bills.find({
         "$or": [
             {"customer_name": {"$regex": query, "$options": "i"}},
@@ -390,7 +563,7 @@ async def search_bills(query: str, current_admin: AdminResponse = Depends(get_cu
     return [Bill(**bill) for bill in bills]
 
 @api_router.put("/bills/{bill_id}", response_model=Bill)
-async def update_bill(bill_id: str, bill_update: BillUpdate, current_admin: AdminResponse = Depends(get_current_admin)):
+async def update_bill(bill_id: str, bill_update: BillUpdate, current_user: UserResponse = Depends(require_admin)):
     existing_bill = await db.bills.find_one({"id": bill_id})
     if not existing_bill:
         raise HTTPException(status_code=404, detail="Bill not found")
@@ -439,7 +612,7 @@ async def update_bill(bill_id: str, bill_update: BillUpdate, current_admin: Admi
     return Bill(**updated_bill)
 
 @api_router.delete("/bills/{bill_id}")
-async def delete_bill(bill_id: str, current_admin: AdminResponse = Depends(get_current_admin)):
+async def delete_bill(bill_id: str, current_user: UserResponse = Depends(require_admin)):
     bill = await db.bills.find_one({"id": bill_id})
     if not bill:
         raise HTTPException(status_code=404, detail="Bill not found")
@@ -455,7 +628,7 @@ async def delete_bill(bill_id: str, current_admin: AdminResponse = Depends(get_c
     return {"message": "Bill deleted successfully"}
 
 @api_router.get("/bills/{bill_id}/pdf")
-async def download_bill_pdf(bill_id: str, current_admin: AdminResponse = Depends(get_current_admin)):
+async def download_bill_pdf(bill_id: str, current_user: UserResponse = Depends(require_admin_or_employee)):
     bill = await db.bills.find_one({"id": bill_id})
     if not bill:
         raise HTTPException(status_code=404, detail="Bill not found")
@@ -477,9 +650,9 @@ async def download_bill_pdf(bill_id: str, current_admin: AdminResponse = Depends
         filename=f"bill_{bill['bill_number']}.pdf"
     )
 
-# Reports endpoints
+# Reports endpoints (Both Admin and Employee can view reports)
 @api_router.get("/reports/daily")
-async def daily_sales_report(date: str, current_admin: AdminResponse = Depends(get_current_admin)):
+async def daily_sales_report(date: str, current_user: UserResponse = Depends(require_admin_or_employee)):
     try:
         report_date = datetime.strptime(date, "%Y-%m-%d")
         start_date = report_date.replace(hour=0, minute=0, second=0, microsecond=0)
@@ -516,7 +689,7 @@ async def daily_sales_report(date: str, current_admin: AdminResponse = Depends(g
         raise HTTPException(status_code=400, detail="Invalid date format. Use YYYY-MM-DD")
 
 @api_router.get("/reports/monthly")
-async def monthly_sales_report(year: int, month: int, current_admin: AdminResponse = Depends(get_current_admin)):
+async def monthly_sales_report(year: int, month: int, current_user: UserResponse = Depends(require_admin_or_employee)):
     try:
         start_date = datetime(year, month, 1)
         if month == 12:

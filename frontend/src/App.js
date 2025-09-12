@@ -13,7 +13,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "./components/ui/tabs";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./components/ui/table";
 import { Textarea } from "./components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./components/ui/select";
-import { Trash2, Edit, Plus, Search, FileText, Package, ShoppingCart, BarChart3, AlertTriangle, Download, Eye } from "lucide-react";
+import { Trash2, Edit, Plus, Search, FileText, Package, ShoppingCart, BarChart3, AlertTriangle, Download, Eye, Users, UserPlus, Shield, Lock } from "lucide-react";
 import { toast, Toaster } from "sonner";
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
@@ -33,41 +33,62 @@ const ShopHeader = () => (
 );
 
 // Navigation Component
-const Navigation = ({ activeTab, setActiveTab, onLogout }) => (
-  <div className="bg-white shadow-sm border-b mb-6">
-    <div className="max-w-7xl mx-auto px-4">
-      <div className="flex justify-between items-center py-4">
-        <Tabs value={activeTab} onValueChange={setActiveTab} className="flex-1">
-          <TabsList className="grid w-full grid-cols-5">
-            <TabsTrigger value="billing" className="flex items-center gap-2">
-              <ShoppingCart className="h-4 w-4" />
-              Billing
-            </TabsTrigger>
-            <TabsTrigger value="stock" className="flex items-center gap-2">
-              <Package className="h-4 w-4" />
-              Stock
-            </TabsTrigger>
-            <TabsTrigger value="bills" className="flex items-center gap-2">
-              <FileText className="h-4 w-4" />
-              Saved Bills
-            </TabsTrigger>
-            <TabsTrigger value="reports" className="flex items-center gap-2">
-              <BarChart3 className="h-4 w-4" />
-              Reports
-            </TabsTrigger>
-            <TabsTrigger value="dashboard" className="flex items-center gap-2">
-              <AlertTriangle className="h-4 w-4" />
-              Dashboard
-            </TabsTrigger>
-          </TabsList>
-        </Tabs>
-        <Button variant="outline" onClick={onLogout} className="ml-4">
-          Logout
-        </Button>
+const Navigation = ({ activeTab, setActiveTab, onLogout, user }) => {
+  const isAdmin = user?.role === "admin";
+  
+  return (
+    <div className="bg-white shadow-sm border-b mb-6">
+      <div className="max-w-7xl mx-auto px-4">
+        <div className="flex justify-between items-center py-4">
+          <div className="flex items-center gap-4">
+            <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 px-3 py-1 bg-blue-100 rounded-full">
+                {isAdmin ? <Shield className="h-4 w-4 text-blue-600" /> : <Users className="h-4 w-4 text-green-600" />}
+                <span className="text-sm font-medium">{isAdmin ? "Admin" : "Employee"}</span>
+              </div>
+              <span className="text-sm text-gray-600">Welcome, {user?.username}</span>
+            </div>
+          </div>
+          
+          <Tabs value={activeTab} onValueChange={setActiveTab} className="flex-1 max-w-4xl mx-8">
+            <TabsList className={`grid w-full ${isAdmin ? 'grid-cols-6' : 'grid-cols-4'}`}>
+              <TabsTrigger value="billing" className="flex items-center gap-2">
+                <ShoppingCart className="h-4 w-4" />
+                Billing
+              </TabsTrigger>
+              <TabsTrigger value="stock" className="flex items-center gap-2">
+                <Package className="h-4 w-4" />
+                Stock
+              </TabsTrigger>
+              <TabsTrigger value="bills" className="flex items-center gap-2">
+                <FileText className="h-4 w-4" />
+                Saved Bills
+              </TabsTrigger>
+              <TabsTrigger value="reports" className="flex items-center gap-2">
+                <BarChart3 className="h-4 w-4" />
+                Reports
+              </TabsTrigger>
+              {isAdmin && (
+                <TabsTrigger value="users" className="flex items-center gap-2">
+                  <Users className="h-4 w-4" />
+                  Users
+                </TabsTrigger>
+              )}
+              <TabsTrigger value="dashboard" className="flex items-center gap-2">
+                <AlertTriangle className="h-4 w-4" />
+                Dashboard
+              </TabsTrigger>
+            </TabsList>
+          </Tabs>
+          
+          <Button variant="outline" onClick={onLogout} className="ml-4">
+            Logout
+          </Button>
+        </div>
       </div>
     </div>
-  </div>
-);
+  );
+};
 
 // Login Component
 const Login = ({ onLogin }) => {
@@ -80,8 +101,8 @@ const Login = ({ onLogin }) => {
     try {
       const response = await axios.post(`${API}/auth/login`, credentials);
       localStorage.setItem("token", response.data.access_token);
-      localStorage.setItem("admin", JSON.stringify(response.data.admin));
-      onLogin(response.data.admin);
+      localStorage.setItem("user", JSON.stringify(response.data.user));
+      onLogin(response.data.user);
       toast.success("Login successful!");
     } catch (error) {
       toast.error("Invalid credentials");
@@ -98,7 +119,7 @@ const Login = ({ onLogin }) => {
             <ShoppingCart className="h-8 w-8 text-blue-600" />
           </div>
           <CardTitle className="text-2xl font-bold text-gray-800">UMA TEXTILES</CardTitle>
-          <CardDescription>Admin Login</CardDescription>
+          <CardDescription>Admin/Employee Login</CardDescription>
         </CardHeader>
         <CardContent>
           <form onSubmit={handleLogin} className="space-y-4">
@@ -132,8 +153,244 @@ const Login = ({ onLogin }) => {
   );
 };
 
+// User Management Component (Admin only)
+const UserManagement = () => {
+  const [users, setUsers] = useState([]);
+  const [newUser, setNewUser] = useState({ username: "", password: "", role: "employee", full_name: "" });
+  const [editingUser, setEditingUser] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [showCreateDialog, setShowCreateDialog] = useState(false);
+
+  const fetchUsers = async () => {
+    try {
+      const response = await axios.get(`${API}/users`, {
+        headers: { Authorization: `Bearer ${localStorage.getItem("token")}` }
+      });
+      setUsers(response.data);
+    } catch (error) {
+      toast.error("Failed to fetch users");
+    }
+  };
+
+  const handleCreateUser = async (e) => {
+    e.preventDefault();
+    setLoading(true);
+    try {
+      const response = await axios.post(`${API}/users`, newUser, {
+        headers: { Authorization: `Bearer ${localStorage.getItem("token")}` }
+      });
+      setUsers([...users, response.data]);
+      setNewUser({ username: "", password: "", role: "employee", full_name: "" });
+      setShowCreateDialog(false);
+      toast.success("User created successfully!");
+    } catch (error) {
+      toast.error(error.response?.data?.detail || "Failed to create user");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleUpdateUser = async (userId, updateData) => {
+    try {
+      const response = await axios.put(`${API}/users/${userId}`, updateData, {
+        headers: { Authorization: `Bearer ${localStorage.getItem("token")}` }
+      });
+      setUsers(users.map(u => u.id === userId ? response.data : u));
+      setEditingUser(null);
+      toast.success("User updated successfully!");
+    } catch (error) {
+      toast.error("Failed to update user");
+    }
+  };
+
+  const handleDeleteUser = async (userId) => {
+    if (window.confirm("Are you sure you want to delete this user?")) {
+      try {
+        await axios.delete(`${API}/users/${userId}`, {
+          headers: { Authorization: `Bearer ${localStorage.getItem("token")}` }
+        });
+        setUsers(users.filter(u => u.id !== userId));
+        toast.success("User deleted successfully!");
+      } catch (error) {
+        toast.error("Failed to delete user");
+      }
+    }
+  };
+
+  useEffect(() => {
+    fetchUsers();
+  }, []);
+
+  return (
+    <div className="space-y-6">
+      <Card>
+        <CardHeader className="flex flex-row items-center justify-between">
+          <CardTitle>User Management</CardTitle>
+          <Dialog open={showCreateDialog} onOpenChange={setShowCreateDialog}>
+            <DialogTrigger asChild>
+              <Button>
+                <UserPlus className="h-4 w-4 mr-2" />
+                Create New User
+              </Button>
+            </DialogTrigger>
+            <DialogContent>
+              <DialogHeader>
+                <DialogTitle>Create New User</DialogTitle>
+                <DialogDescription>
+                  Create a new employee account. Only admins can create other admin accounts.
+                </DialogDescription>
+              </DialogHeader>
+              <form onSubmit={handleCreateUser} className="space-y-4">
+                <div className="space-y-2">
+                  <Label htmlFor="newUsername">Username</Label>
+                  <Input
+                    id="newUsername"
+                    value={newUser.username}
+                    onChange={(e) => setNewUser({ ...newUser, username: e.target.value })}
+                    required
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="newPassword">Password</Label>
+                  <Input
+                    id="newPassword"
+                    type="password"
+                    value={newUser.password}
+                    onChange={(e) => setNewUser({ ...newUser, password: e.target.value })}
+                    required
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="newFullName">Full Name</Label>
+                  <Input
+                    id="newFullName"
+                    value={newUser.full_name}
+                    onChange={(e) => setNewUser({ ...newUser, full_name: e.target.value })}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="newRole">Role</Label>
+                  <Select value={newUser.role} onValueChange={(value) => setNewUser({ ...newUser, role: value })}>
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="employee">Employee</SelectItem>
+                      <SelectItem value="admin">Admin</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="flex gap-2">
+                  <Button type="submit" disabled={loading}>
+                    {loading ? "Creating..." : "Create User"}
+                  </Button>
+                  <Button type="button" variant="outline" onClick={() => setShowCreateDialog(false)}>
+                    Cancel
+                  </Button>
+                </div>
+              </form>
+            </DialogContent>
+          </Dialog>
+        </CardHeader>
+        <CardContent>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Username</TableHead>
+                <TableHead>Full Name</TableHead>
+                <TableHead>Role</TableHead>
+                <TableHead>Created</TableHead>
+                <TableHead>Actions</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {users.map((user) => (
+                <TableRow key={user.id}>
+                  <TableCell>
+                    {editingUser?.id === user.id ? (
+                      <Input
+                        value={editingUser.username}
+                        onChange={(e) => setEditingUser({ ...editingUser, username: e.target.value })}
+                      />
+                    ) : (
+                      user.username
+                    )}
+                  </TableCell>
+                  <TableCell>
+                    {editingUser?.id === user.id ? (
+                      <Input
+                        value={editingUser.full_name || ""}
+                        onChange={(e) => setEditingUser({ ...editingUser, full_name: e.target.value })}
+                      />
+                    ) : (
+                      user.full_name || "N/A"
+                    )}
+                  </TableCell>
+                  <TableCell>
+                    <Badge variant={user.role === "admin" ? "default" : "secondary"}>
+                      {user.role === "admin" ? (
+                        <><Shield className="h-3 w-3 mr-1" />Admin</>
+                      ) : (
+                        <><Users className="h-3 w-3 mr-1" />Employee</>
+                      )}
+                    </Badge>
+                  </TableCell>
+                  <TableCell>
+                    {new Date(user.created_at).toLocaleDateString()}
+                  </TableCell>
+                  <TableCell>
+                    <div className="flex gap-2">
+                      {editingUser?.id === user.id ? (
+                        <>
+                          <Button
+                            size="sm"
+                            onClick={() => handleUpdateUser(user.id, {
+                              username: editingUser.username,
+                              full_name: editingUser.full_name
+                            })}
+                          >
+                            Save
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => setEditingUser(null)}
+                          >
+                            Cancel
+                          </Button>
+                        </>
+                      ) : (
+                        <>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => setEditingUser(user)}
+                          >
+                            <Edit className="h-4 w-4" />
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="destructive"
+                            onClick={() => handleDeleteUser(user.id)}
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </Button>
+                        </>
+                      )}
+                    </div>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </CardContent>
+      </Card>
+    </div>
+  );
+};
+
 // Dashboard Component
-const Dashboard = ({ lowStockProducts }) => (
+const Dashboard = ({ lowStockProducts, user }) => (
   <div className="space-y-6">
     <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
       <Card>
@@ -203,14 +460,17 @@ const Dashboard = ({ lowStockProducts }) => (
   </div>
 );
 
-// Stock Management Component
-const StockManagement = ({ products, setProducts, fetchProducts }) => {
+// Stock Management Component (Read-only for employees)
+const StockManagement = ({ products, setProducts, fetchProducts, user }) => {
   const [newProduct, setNewProduct] = useState({ name: "", quantity: 0, price: 0 });
   const [editingProduct, setEditingProduct] = useState(null);
   const [loading, setLoading] = useState(false);
+  const isAdmin = user?.role === "admin";
 
   const handleAddProduct = async (e) => {
     e.preventDefault();
+    if (!isAdmin) return;
+    
     setLoading(true);
     try {
       const response = await axios.post(`${API}/products`, newProduct, {
@@ -227,6 +487,8 @@ const StockManagement = ({ products, setProducts, fetchProducts }) => {
   };
 
   const handleUpdateProduct = async (productId, updateData) => {
+    if (!isAdmin) return;
+    
     try {
       const response = await axios.put(`${API}/products/${productId}`, updateData, {
         headers: { Authorization: `Bearer ${localStorage.getItem("token")}` }
@@ -240,6 +502,8 @@ const StockManagement = ({ products, setProducts, fetchProducts }) => {
   };
 
   const handleDeleteProduct = async (productId) => {
+    if (!isAdmin) return;
+    
     if (window.confirm("Are you sure you want to delete this product?")) {
       try {
         await axios.delete(`${API}/products/${productId}`, {
@@ -255,58 +519,63 @@ const StockManagement = ({ products, setProducts, fetchProducts }) => {
 
   return (
     <div className="space-y-6">
-      <Card>
-        <CardHeader>
-          <CardTitle>Add New Product</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <form onSubmit={handleAddProduct} className="grid grid-cols-1 md:grid-cols-4 gap-4">
-            <div>
-              <Label htmlFor="productName">Product Name</Label>
-              <Input
-                id="productName"
-                type="text"
-                value={newProduct.name}
-                onChange={(e) => setNewProduct({ ...newProduct, name: e.target.value })}
-                required
-              />
-            </div>
-            <div>
-              <Label htmlFor="quantity">Quantity</Label>
-              <Input
-                id="quantity"
-                type="number"
-                min="0"
-                value={newProduct.quantity}
-                onChange={(e) => setNewProduct({ ...newProduct, quantity: parseInt(e.target.value) })}
-                required
-              />
-            </div>
-            <div>
-              <Label htmlFor="price">Price (₹)</Label>
-              <Input
-                id="price"
-                type="number"
-                min="0"
-                step="0.01"
-                value={newProduct.price}
-                onChange={(e) => setNewProduct({ ...newProduct, price: parseFloat(e.target.value) })}
-                required
-              />
-            </div>
-            <div className="flex items-end">
-              <Button type="submit" disabled={loading} className="w-full">
-                <Plus className="h-4 w-4 mr-2" />
-                Add Product
-              </Button>
-            </div>
-          </form>
-        </CardContent>
-      </Card>
+      {isAdmin && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Add New Product</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <form onSubmit={handleAddProduct} className="grid grid-cols-1 md:grid-cols-4 gap-4">
+              <div>
+                <Label htmlFor="productName">Product Name</Label>
+                <Input
+                  id="productName"
+                  type="text"
+                  value={newProduct.name}
+                  onChange={(e) => setNewProduct({ ...newProduct, name: e.target.value })}
+                  required
+                />
+              </div>
+              <div>
+                <Label htmlFor="quantity">Quantity</Label>
+                <Input
+                  id="quantity"
+                  type="number"
+                  min="0"
+                  value={newProduct.quantity}
+                  onChange={(e) => setNewProduct({ ...newProduct, quantity: parseInt(e.target.value) })}
+                  required
+                />
+              </div>
+              <div>
+                <Label htmlFor="price">Price (₹)</Label>
+                <Input
+                  id="price"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={newProduct.price}
+                  onChange={(e) => setNewProduct({ ...newProduct, price: parseFloat(e.target.value) })}
+                  required
+                />
+              </div>
+              <div className="flex items-end">
+                <Button type="submit" disabled={loading} className="w-full">
+                  <Plus className="h-4 w-4 mr-2" />
+                  Add Product
+                </Button>
+              </div>
+            </form>
+          </CardContent>
+        </Card>
+      )}
 
       <Card>
         <CardHeader>
-          <CardTitle>Current Stock</CardTitle>
+          <CardTitle>
+            Current Stock
+            {!isAdmin && <Badge variant="secondary" className="ml-2">Read Only</Badge>}
+          </CardTitle>
         </CardHeader>
         <CardContent>
           <Table>
@@ -315,14 +584,14 @@ const StockManagement = ({ products, setProducts, fetchProducts }) => {
                 <TableHead>Product Name</TableHead>
                 <TableHead>Quantity</TableHead>
                 <TableHead>Price</TableHead>
-                <TableHead>Actions</TableHead>
+                {isAdmin && <TableHead>Actions</TableHead>}
               </TableRow>
             </TableHeader>
             <TableBody>
               {products.map((product) => (
                 <TableRow key={product.id}>
                   <TableCell>
-                    {editingProduct?.id === product.id ? (
+                    {editingProduct?.id === product.id && isAdmin ? (
                       <Input
                         value={editingProduct.name}
                         onChange={(e) => setEditingProduct({ ...editingProduct, name: e.target.value })}
@@ -332,7 +601,7 @@ const StockManagement = ({ products, setProducts, fetchProducts }) => {
                     )}
                   </TableCell>
                   <TableCell>
-                    {editingProduct?.id === product.id ? (
+                    {editingProduct?.id === product.id && isAdmin ? (
                       <Input
                         type="number"
                         value={editingProduct.quantity}
@@ -345,7 +614,7 @@ const StockManagement = ({ products, setProducts, fetchProducts }) => {
                     )}
                   </TableCell>
                   <TableCell>
-                    {editingProduct?.id === product.id ? (
+                    {editingProduct?.id === product.id && isAdmin ? (
                       <Input
                         type="number"
                         step="0.01"
@@ -356,44 +625,46 @@ const StockManagement = ({ products, setProducts, fetchProducts }) => {
                       `₹${product.price.toFixed(2)}`
                     )}
                   </TableCell>
-                  <TableCell>
-                    <div className="flex gap-2">
-                      {editingProduct?.id === product.id ? (
-                        <>
-                          <Button
-                            size="sm"
-                            onClick={() => handleUpdateProduct(product.id, editingProduct)}
-                          >
-                            Save
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => setEditingProduct(null)}
-                          >
-                            Cancel
-                          </Button>
-                        </>
-                      ) : (
-                        <>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => setEditingProduct(product)}
-                          >
-                            <Edit className="h-4 w-4" />
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="destructive"
-                            onClick={() => handleDeleteProduct(product.id)}
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </Button>
-                        </>
-                      )}
-                    </div>
-                  </TableCell>
+                  {isAdmin && (
+                    <TableCell>
+                      <div className="flex gap-2">
+                        {editingProduct?.id === product.id ? (
+                          <>
+                            <Button
+                              size="sm"
+                              onClick={() => handleUpdateProduct(product.id, editingProduct)}
+                            >
+                              Save
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => setEditingProduct(null)}
+                            >
+                              Cancel
+                            </Button>
+                          </>
+                        ) : (
+                          <>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => setEditingProduct(product)}
+                            >
+                              <Edit className="h-4 w-4" />
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="destructive"
+                              onClick={() => handleDeleteProduct(product.id)}
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </Button>
+                          </>
+                        )}
+                      </div>
+                    </TableCell>
+                  )}
                 </TableRow>
               ))}
             </TableBody>
@@ -404,7 +675,7 @@ const StockManagement = ({ products, setProducts, fetchProducts }) => {
   );
 };
 
-// Billing Component
+// Billing Component (Both Admin and Employee can use)
 const Billing = ({ products }) => {
   const [bill, setBill] = useState({
     customer_name: "",
@@ -628,11 +899,12 @@ const Billing = ({ products }) => {
   );
 };
 
-// Saved Bills Component
-const SavedBills = () => {
+// Saved Bills Component (Both Admin and Employee can view, only Admin can delete)
+const SavedBills = ({ user }) => {
   const [bills, setBills] = useState([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [loading, setLoading] = useState(false);
+  const isAdmin = user?.role === "admin";
 
   const fetchBills = async () => {
     try {
@@ -682,6 +954,8 @@ const SavedBills = () => {
   };
 
   const deleteBill = async (billId) => {
+    if (!isAdmin) return;
+    
     if (window.confirm("Are you sure you want to delete this bill?")) {
       try {
         await axios.delete(`${API}/bills/${billId}`, {
@@ -759,13 +1033,15 @@ const SavedBills = () => {
                       >
                         <Download className="h-4 w-4" />
                       </Button>
-                      <Button
-                        size="sm"
-                        variant="destructive"
-                        onClick={() => deleteBill(bill.id)}
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
+                      {isAdmin && (
+                        <Button
+                          size="sm"
+                          variant="destructive"
+                          onClick={() => deleteBill(bill.id)}
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </Button>
+                      )}
                     </div>
                   </TableCell>
                 </TableRow>
@@ -778,7 +1054,7 @@ const SavedBills = () => {
   );
 };
 
-// Reports Component
+// Reports Component (Both Admin and Employee can view)
 const Reports = () => {
   const [reportType, setReportType] = useState("daily");
   const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split('T')[0]);
@@ -969,7 +1245,7 @@ function App() {
         setUser(response.data);
       } catch (error) {
         localStorage.removeItem("token");
-        localStorage.removeItem("admin");
+        localStorage.removeItem("user");
       }
     }
     setLoading(false);
@@ -981,7 +1257,7 @@ function App() {
 
   const handleLogout = () => {
     localStorage.removeItem("token");
-    localStorage.removeItem("admin");
+    localStorage.removeItem("user");
     setUser(null);
   };
 
@@ -1011,15 +1287,17 @@ function App() {
     return <Login onLogin={handleLogin} />;
   }
 
+  const isAdmin = user.role === "admin";
+
   return (
     <div className="min-h-screen bg-gray-50">
       <ShopHeader />
-      <Navigation activeTab={activeTab} setActiveTab={setActiveTab} onLogout={handleLogout} />
+      <Navigation activeTab={activeTab} setActiveTab={setActiveTab} onLogout={handleLogout} user={user} />
       
       <div className="max-w-7xl mx-auto px-4 pb-8">
         <Tabs value={activeTab} onValueChange={setActiveTab}>
           <TabsContent value="dashboard">
-            <Dashboard lowStockProducts={lowStockProducts} />
+            <Dashboard lowStockProducts={lowStockProducts} user={user} />
           </TabsContent>
           <TabsContent value="billing">
             <Billing products={products} />
@@ -1028,15 +1306,21 @@ function App() {
             <StockManagement 
               products={products} 
               setProducts={setProducts} 
-              fetchProducts={fetchProducts} 
+              fetchProducts={fetchProducts}
+              user={user}
             />
           </TabsContent>
           <TabsContent value="bills">
-            <SavedBills />
+            <SavedBills user={user} />
           </TabsContent>
           <TabsContent value="reports">
             <Reports />
           </TabsContent>
+          {isAdmin && (
+            <TabsContent value="users">
+              <UserManagement />
+            </TabsContent>
+          )}
         </Tabs>
       </div>
       
