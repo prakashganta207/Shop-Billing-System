@@ -170,6 +170,176 @@ class UMATextilesTester:
         
         return True
 
+    def test_user_management(self):
+        """Test user management APIs (Admin only)"""
+        print("\n👥 Testing User Management...")
+        
+        if not self.admin_token:
+            self.log_test("User Management Tests", False, "No admin authentication token")
+            return False
+        
+        # Ensure we're using admin token
+        self.current_token = self.admin_token
+        
+        # Test create employee user
+        test_employee = {
+            "username": f"test_employee_{datetime.now().strftime('%H%M%S')}",
+            "password": "employee123",
+            "role": "employee",
+            "full_name": "Test Employee"
+        }
+        
+        success, response = self.make_request('POST', 'users', test_employee, expect_status=201)
+        if success and response:
+            employee_data = response.json()
+            self.created_users.append(employee_data['id'])
+            
+            # Verify employee role
+            is_employee = employee_data.get('role') == 'employee'
+            self.log_test("Create Employee User", True, f"User ID: {employee_data['id']}")
+            self.log_test("Employee Role Assignment", is_employee, f"Role: {employee_data.get('role')}")
+            
+            # Test employee login
+            success, response = self.make_request(
+                'POST', 
+                'auth/login', 
+                {"username": test_employee["username"], "password": test_employee["password"]}
+            )
+            if success and response:
+                login_data = response.json()
+                if 'access_token' in login_data:
+                    self.employee_token = login_data['access_token']
+                    employee_user_data = login_data['user']
+                    self.log_test("Employee Login", True, f"Role: {employee_user_data.get('role')}")
+                else:
+                    self.log_test("Employee Login", False, "No access token")
+            else:
+                self.log_test("Employee Login", False)
+            
+            # Test get all users (Admin only)
+            success, response = self.make_request('GET', 'users')
+            if success and response:
+                users = response.json()
+                found_employee = any(u['id'] == employee_data['id'] for u in users)
+                self.log_test("Get All Users", True, f"Found {len(users)} users")
+                self.log_test("Employee in User List", found_employee, "Employee found in user list")
+            else:
+                self.log_test("Get All Users", False)
+            
+            # Test get specific user
+            success, response = self.make_request('GET', f'users/{employee_data["id"]}')
+            if success and response:
+                user_detail = response.json()
+                self.log_test("Get Specific User", True, f"User: {user_detail.get('username')}")
+            else:
+                self.log_test("Get Specific User", False)
+            
+            # Test update user
+            update_data = {"full_name": "Updated Employee Name"}
+            success, response = self.make_request('PUT', f'users/{employee_data["id"]}', update_data)
+            if success and response:
+                updated_user = response.json()
+                name_updated = updated_user.get('full_name') == update_data['full_name']
+                self.log_test("Update User", name_updated, f"New name: {updated_user.get('full_name')}")
+            else:
+                self.log_test("Update User", False)
+            
+        else:
+            self.log_test("Create Employee User", False, f"Status: {response.status_code if response else 'No response'}")
+            return False
+        
+        # Test duplicate username prevention
+        success, response = self.make_request('POST', 'users', test_employee, expect_status=400)
+        self.log_test("Duplicate Username Prevention", success, "Correctly prevented duplicate username")
+        
+        return True
+
+    def test_role_based_access_control(self):
+        """Test role-based access control"""
+        print("\n🔒 Testing Role-Based Access Control...")
+        
+        if not self.employee_token:
+            self.log_test("RBAC Tests", False, "No employee token available")
+            return False
+        
+        # Switch to employee token
+        self.current_token = self.employee_token
+        
+        # Test employee cannot access user management
+        success, response = self.make_request('GET', 'users', expect_status=403)
+        self.log_test("Employee Cannot Access User Management", success, "Correctly denied access")
+        
+        # Test employee cannot create users
+        test_user = {
+            "username": "should_fail",
+            "password": "password123",
+            "role": "employee"
+        }
+        success, response = self.make_request('POST', 'users', test_user, expect_status=403)
+        self.log_test("Employee Cannot Create Users", success, "Correctly denied user creation")
+        
+        # Test employee can read products
+        success, response = self.make_request('GET', 'products')
+        self.log_test("Employee Can Read Products", success, "Employee has read access to products")
+        
+        # Test employee cannot create products
+        test_product = {
+            "name": "Should Fail Product",
+            "quantity": 10,
+            "price": 100.0
+        }
+        success, response = self.make_request('POST', 'products', test_product, expect_status=403)
+        self.log_test("Employee Cannot Create Products", success, "Correctly denied product creation")
+        
+        # Test employee can create bills
+        if self.created_products:
+            # Get products first
+            self.current_token = self.admin_token  # Switch to admin to get products
+            success, response = self.make_request('GET', 'products')
+            if success and response:
+                products = response.json()
+                if products:
+                    test_product = products[0]
+                    
+                    # Switch back to employee
+                    self.current_token = self.employee_token
+                    
+                    test_bill = {
+                        "customer_name": "Employee Test Customer",
+                        "mobile_number": "9876543210",
+                        "items": [{
+                            "product_id": test_product['id'],
+                            "product_name": test_product['name'],
+                            "quantity": 1,
+                            "price_per_unit": test_product['price'],
+                            "total": test_product['price']
+                        }],
+                        "discount_type": "percentage",
+                        "discount_value": 0.0
+                    }
+                    
+                    success, response = self.make_request('POST', 'bills', test_bill, expect_status=201)
+                    if success and response:
+                        bill_data = response.json()
+                        self.created_bills.append(bill_data['id'])
+                        self.log_test("Employee Can Create Bills", True, f"Bill: {bill_data['bill_number']}")
+                        
+                        # Test employee cannot delete bills
+                        success, response = self.make_request('DELETE', f'bills/{bill_data["id"]}', expect_status=403)
+                        self.log_test("Employee Cannot Delete Bills", success, "Correctly denied bill deletion")
+                    else:
+                        self.log_test("Employee Can Create Bills", False)
+        
+        # Test employee can view reports
+        today = datetime.now().strftime("%Y-%m-%d")
+        success, response = self.make_request('GET', f'reports/daily?date={today}')
+        self.log_test("Employee Can View Reports", success, "Employee has access to reports")
+        
+        # Switch back to admin token for cleanup
+        self.current_token = self.admin_token
+        
+        return True
+
     def test_bill_management(self):
         """Test bill CRUD operations and stock updates"""
         print("\n🧾 Testing Bill Management...")
