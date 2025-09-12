@@ -32,8 +32,8 @@ class UMATextilesTester:
         url = f"{self.api_url}/{endpoint}"
         request_headers = {'Content-Type': 'application/json'}
         
-        if self.token:
-            request_headers['Authorization'] = f'Bearer {self.token}'
+        if self.current_token:
+            request_headers['Authorization'] = f'Bearer {self.current_token}'
         
         if headers:
             request_headers.update(headers)
