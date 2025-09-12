@@ -521,6 +521,9 @@ class UMATextilesTester:
         """Clean up test data"""
         print("\n🧹 Cleaning up test data...")
         
+        # Ensure we're using admin token for cleanup
+        self.current_token = self.admin_token
+        
         # Delete test bills (this will restore stock)
         for bill_id in self.created_bills:
             success, response = self.make_request('DELETE', f'bills/{bill_id}')
@@ -536,6 +539,14 @@ class UMATextilesTester:
                 print(f"✅ Deleted product {product_id}")
             else:
                 print(f"❌ Failed to delete product {product_id}")
+        
+        # Delete test users
+        for user_id in self.created_users:
+            success, response = self.make_request('DELETE', f'users/{user_id}')
+            if success:
+                print(f"✅ Deleted user {user_id}")
+            else:
+                print(f"❌ Failed to delete user {user_id}")
 
     def run_all_tests(self):
         """Run all backend tests"""
