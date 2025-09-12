@@ -572,7 +572,7 @@ class UMATextilesTester:
             print(f"\n💥 Unexpected error during testing: {str(e)}")
         finally:
             # Always cleanup
-            if self.token:
+            if self.admin_token:
                 self.cleanup()
         
         # Print summary
