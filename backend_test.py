@@ -106,9 +106,12 @@ class UMATextilesTester:
         """Test product CRUD operations"""
         print("\n📦 Testing Product Management...")
         
-        if not self.token:
+        if not self.admin_token:
             self.log_test("Product Tests", False, "No authentication token")
             return False
+        
+        # Ensure we're using admin token
+        self.current_token = self.admin_token
 
         # Test create product
         test_product = {
